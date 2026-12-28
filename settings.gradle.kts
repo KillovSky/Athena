@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Iris"
+rootProject.name = "Athena"
 include(":app")

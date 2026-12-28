@@ -1,18 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#4166F5</color>
-    <color name="colorPrimaryVariant">#3700B3</color>
-    <color name="colorOnPrimary">#FFFFFF</color>
-    <color name="colorSecondary">#03DAC5</color>
-    <color name="colorSecondaryVariant">#018786</color>
-    <color name="colorOnSecondary">#000000</color>
-    <color name="background_color">#000000</color>
-    <color name="text_color">#FFFFFF</color>
-    <color name="button_color">#4166F5</color>
-    <color name="white">#FFFFFF</color>
-    <color name="black">#000000</color>
-    <color name="yellow">#FFBD03</color>
-    <color name="colorPrimaryDark">#3700B3</color>
-    <color name="colorAccent">#03DAC5</color>
-    <color name="nav_drawer_background">#010101</color>
+    <color name="primary">#D9B451</color>
+    <color name="on_primary">#1C1A0C</color>
+    <color name="background">#12170F</color>
+    <color name="surface">#1D2517</color>
+    <color name="outline">#38442B</color>
+    <color name="text">#F1F0E4</color>
+    <color name="muted">#A5AE93</color>
+    <color name="danger">#A8432C</color>
 </resources>
