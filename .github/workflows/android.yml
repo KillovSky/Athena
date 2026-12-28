@@ -1,0 +1,150 @@
+name: Android
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  # Não cancela uma execução da branch principal, para não interromper uma release.
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # O wrapper jar não é versionado, então o Gradle é instalado pela própria ação.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Testes e APK de depuração
+        run: gradle --stacktrace testDebugUnitTest assembleDebug
+
+      # Informativo: os avisos do lint não bloqueiam o APK.
+      - name: Lint
+        continue-on-error: true
+        run: gradle lintDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: athena-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: relatorios
+          path: app/build/reports/
+
+  assinar:
+    # Os segredos ficam num job à parte, que só roda na branch principal e nunca em PRs.
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      TEM_KEYSTORE: ${{ secrets.ATHENA_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.TEM_KEYSTORE == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        if: env.TEM_KEYSTORE == 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: env.TEM_KEYSTORE == 'true'
+        with:
+          gradle-version: '8.7'
+          cache-disabled: true
+
+      - name: APK de release assinado
+        if: env.TEM_KEYSTORE == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ATHENA_KEYSTORE_BASE64 }}
+          ATHENA_KEYSTORE_PASSWORD: ${{ secrets.ATHENA_KEYSTORE_PASSWORD }}
+          ATHENA_KEY_ALIAS: ${{ secrets.ATHENA_KEY_ALIAS }}
+          ATHENA_KEY_PASSWORD: ${{ secrets.ATHENA_KEY_PASSWORD }}
+        run: |
+          export ATHENA_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$ATHENA_KEYSTORE"' EXIT
+          echo "$KEYSTORE_BASE64" | base64 -d > "$ATHENA_KEYSTORE"
+          unset KEYSTORE_BASE64
+          gradle --no-daemon assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        if: env.TEM_KEYSTORE == 'true'
+        with:
+          name: athena-release-${{ github.sha }}
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+  publicar:
+    # Na branch principal, cria a release v<versionName> se ela ainda não existir.
+    needs: [build, assinar]
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: athena-*
+          path: apk
+
+      - name: Criar release
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          if [ -z "$version" ]; then
+            echo "::error::versionName não encontrado em app/build.gradle.kts"
+            exit 1
+          fi
+          tag="v$version"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release $tag já existe; nada a fazer."
+            exit 0
+          fi
+
+          # Prefere o APK assinado; sem os segredos, publica o de depuração.
+          apk=$(find apk -path '*athena-release-*' -name '*.apk' | head -n 1)
+          name="Athena-$version.apk"
+          if [ -z "$apk" ]; then
+            apk=$(find apk -path '*athena-debug-*' -name '*.apk' | head -n 1)
+            name="Athena-$version-debug.apk"
+            echo "::warning::Sem keystore cadastrado: a release levará o APK de depuração."
+          fi
+          cp "$apk" "$name"
+
+          # Usa como notas a seção da versão no CHANGELOG.
+          awk -v title="### $tag" '$0 == title { on = 1; next } /^### / { on = 0 } on' CHANGELOG.md > notas.md
+          if grep -q '[^[:space:]]' notas.md; then
+            notes=(--notes-file notas.md)
+          else
+            notes=(--generate-notes)
+          fi
+
+          gh release create "$tag" "$name" --target "$GITHUB_SHA" --title "Athena $tag" "${notes[@]}"
